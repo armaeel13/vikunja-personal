@@ -1,0 +1,61 @@
+# Multi-stage Dockerfile tailored for free-tier PaaS (e.g. Render + Neon Postgres).
+# Recommended: build via GitHub Actions (.github/workflows/render-image.yml) and
+# deploy the resulting GHCR image on Render Free without hitting build-time RAM limits.
+
+FROM node:26.15.0-alpine AS frontendbuilder
+
+WORKDIR /build
+
+ENV PNPM_CACHE_FOLDER=.cache/pnpm/
+ENV PUPPETEER_SKIP_DOWNLOAD=true
+ENV CYPRESS_INSTALL_BINARY=0
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+
+COPY frontend/pnpm-lock.yaml frontend/package.json frontend/pnpm-workspace.yaml ./
+RUN npm install -g pnpm@12.29.0 && pnpm install --frozen-lockfile
+
+COPY frontend/ ./
+ARG RELEASE_VERSION=dev
+RUN echo "{\"VERSION\": \"${RELEASE_VERSION}\"}" > src/version.json && pnpm run build
+
+FROM golang:1.27-alpine AS apibuilder
+
+RUN apk add --no-cache gcc musl-dev git
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . ./
+COPY --from=frontendbuilder /build/dist ./frontend/dist
+
+ARG RELEASE_VERSION=dev
+RUN CGO_ENABLED=1 go build -tags osusergo \
+    -ldflags "-s -w -X \"code.vikunja.io/api/pkg/version.Version=${RELEASE_VERSION}\" -X \"main.Tags=osusergo\"" \
+    -o /out/vikunja . && \
+    CGO_ENABLED=0 go build -ldflags "-s -w" -o /out/render-entrypoint ./deploy/render-entrypoint
+
+FROM alpine:3.21
+
+RUN apk add --no-cache ca-certificates tzdata && \
+    adduser -D -u 1000 vikunja && \
+    mkdir -p /app/vikunja/files /tmp && \
+    chown -R 1000:1000 /app/vikunja && \
+    chmod 1777 /tmp
+
+WORKDIR /app/vikunja
+
+COPY --from=apibuilder /out/vikunja /app/vikunja/vikunja
+COPY --from=apibuilder /out/render-entrypoint /app/vikunja/render-entrypoint
+
+USER 1000
+
+ENV VIKUNJA_SERVICE_ROOTPATH=/app/vikunja/
+ENV VIKUNJA_FILES_BASEPATH=/app/vikunja/files
+ENV VIKUNJA_DATABASE_TYPE=postgres
+ENV VIKUNJA_MAILER_ENABLED=false
+ENV GODEBUG=multipathtcp=0
+
+EXPOSE 10000
+
+ENTRYPOINT ["/app/vikunja/render-entrypoint"]

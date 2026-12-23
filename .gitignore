@@ -55,3 +55,7 @@ PLAN.md
 plans/
 /.crush/
 /.playwright-mcp
+.neon
+node_modules/
+.env.local
+/vikunja.exe

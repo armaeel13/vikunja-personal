@@ -5,11 +5,18 @@ docs/
 .devenv/
 .direnv/
 .idea/
+.neon/
+node_modules/
+.env
+.env.*
 
 Dockerfile
+Dockerfile.render
 docker-manifest.tmpl
 docker-manifest-unstable.tmpl
 *.db
+*.db-*
+*.exe
 *.zip
 
 # Frontend
